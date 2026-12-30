@@ -39,7 +39,7 @@ jobs:
         uses: android-actions/setup-android@v4.0.4
 
       - name: Install Android SDK packages
-        run: sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.2.12479018"
+        run: sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.3.13750724"
 
       - name: Install Rust Android target
         run: rustup target add aarch64-linux-android
