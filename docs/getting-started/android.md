@@ -41,11 +41,13 @@ node scripts/prepare-android.mjs
 VITE_ANDROID_CLIENT=true npx tauri android build --target aarch64 --apk --ci
 ```
 
-The arm64 APK is generated under
-`src-tauri/gen/android/app/build/outputs/apk/`.
+The local Tauri release output is generated under
+`src-tauri/gen/android/app/build/outputs/apk/` and is unsigned by default.
 
-The `Android APK` GitHub Actions workflow builds the same APK and uploads it
-as the `openjarvis-android-apk` artifact.
+The `Android APK` GitHub Actions workflow signs the APK with a temporary debug
+key for sideload testing, then uploads it as the `openjarvis-android-apk`
+artifact. This key is not suitable for Play Store distribution or signing
+future upgrades; use a persistent release key for those.
 
 On-device model inference is not included in this Android client yet; it will
 be added as a separate model source when an Android-native runtime is integrated.

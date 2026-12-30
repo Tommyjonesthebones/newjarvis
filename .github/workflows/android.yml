@@ -61,10 +61,31 @@ jobs:
           VITE_ANDROID_CLIENT: 'true'
         run: npx tauri android build --target aarch64 --apk --ci
 
+      - name: Sign APK for sideloading
+        run: |
+          unsigned_apk="$(find frontend/src-tauri/gen/android/app/build/outputs/apk -type f -name '*unsigned.apk' -print -quit)"
+          if [ -z "$unsigned_apk" ]; then
+            echo "Tauri did not produce an unsigned APK to sign."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/openjarvis-android-apk"
+          keytool -genkeypair -noprompt \
+            -keystore "$RUNNER_TEMP/openjarvis-debug.keystore" \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=OpenJarvis,C=US"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign \
+            --ks "$RUNNER_TEMP/openjarvis-debug.keystore" \
+            --ks-pass pass:android --key-pass pass:android \
+            --out "$RUNNER_TEMP/openjarvis-android-apk/OpenJarvis.apk" \
+            "$unsigned_apk"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify \
+            "$RUNNER_TEMP/openjarvis-android-apk/OpenJarvis.apk"
+
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
           name: openjarvis-android-apk
-          path: frontend/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: ${{ runner.temp }}/openjarvis-android-apk/OpenJarvis.apk
           if-no-files-found: error
           retention-days: 14
