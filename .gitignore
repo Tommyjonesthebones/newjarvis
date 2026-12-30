@@ -93,6 +93,7 @@ CLAUDE.md
 
 # Tauri auto-generated schemas
 **/src-tauri/gen/schemas/
+frontend/src-tauri/gen/android/
 
 # NFS lock artifacts
 .nfs*

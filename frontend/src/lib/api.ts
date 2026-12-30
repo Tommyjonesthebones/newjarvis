@@ -13,7 +13,15 @@ declare global {
   }
 }
 
-export const isTauri = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
+export const isTauri = () =>
+  import.meta.env.VITE_ANDROID_CLIENT !== 'true'
+  && typeof window !== 'undefined'
+  && !!window.__TAURI_INTERNALS__;
+
+export const isAndroidClient = () =>
+  import.meta.env.VITE_ANDROID_CLIENT === 'true'
+  && typeof window !== 'undefined'
+  && !!window.__TAURI_INTERNALS__;
 
 export type CloudKeyStatus = Record<string, boolean>;
 

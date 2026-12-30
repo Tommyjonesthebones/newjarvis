@@ -1,0 +1,13 @@
+{
+  "app": {
+    "windows": [
+      {
+        "width": 420,
+        "height": 900,
+        "minWidth": 0,
+        "minHeight": 0,
+        "decorations": false
+      }
+    ]
+  }
+}

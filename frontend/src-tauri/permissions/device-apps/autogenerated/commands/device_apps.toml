@@ -1,0 +1,14 @@
+[[permission]]
+identifier = "allow-device-apps"
+description = "Enables the OpenJarvis Android device-app commands."
+commands.allow = [
+  "list_apps",
+  "get_selected_apps",
+  "set_launch_packages",
+  "set_accessible_packages",
+  "launch_app",
+  "is_accessibility_enabled",
+  "open_accessibility_settings",
+  "read_app_screen",
+  "perform_app_action",
+]

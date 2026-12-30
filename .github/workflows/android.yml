@@ -1,0 +1,70 @@
+name: Android APK
+
+on:
+  push:
+    branches: [android-apk]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Use the reviewed npm toolchain
+        run: npm install --global npm@11.19.0
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.2.12479018"
+
+      - name: Install Rust Android target
+        run: rustup target add aarch64-linux-android
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Initialize Android project
+        working-directory: frontend
+        run: npx tauri android init --ci
+
+      - name: Prepare app selection and accessibility support
+        working-directory: frontend
+        run: node scripts/prepare-android.mjs
+
+      - name: Build release APK
+        working-directory: frontend
+        env:
+          VITE_ANDROID_CLIENT: 'true'
+        run: npx tauri android build --target aarch64 --apk --ci
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: openjarvis-android-apk
+          path: frontend/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 14

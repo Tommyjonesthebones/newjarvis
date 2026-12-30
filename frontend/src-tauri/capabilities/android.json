@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/android-schema.json",
+  "identifier": "android",
+  "description": "Android client with no desktop-only native permissions",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": ["core:default", "allow-device-apps"]
+}

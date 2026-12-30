@@ -1,0 +1,3 @@
+[default]
+description = "Allows selected Android app listing, launching, and explicitly enabled accessibility operations."
+permissions = ["allow-device-apps"]

@@ -2,8 +2,9 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { Send, Square, Paperclip, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
-import { streamChat, streamResearch } from '../../lib/sse';
-import { fetchSavings } from '../../lib/api';
+import { streamChat, streamResearch, type ChatRequest } from '../../lib/sse';
+import { fetchSavings, isAndroidClient } from '../../lib/api';
+import { deviceAppTools, executeDeviceAppTool } from '../../lib/device-apps';
 import { listConnectors, getSyncStatus } from '../../lib/connectors-api';
 import { serializeToolCallArguments } from '../../lib/tool-call';
 import {
@@ -82,6 +83,8 @@ function useResearchCorpusSync(enabled: boolean): {
 
 export function InputArea() {
   const [input, setInput] = useState('');
+  const [pendingDeviceConfirmation, setPendingDeviceConfirmation] = useState<string | null>(null);
+  const deviceConfirmationResolver = useRef<((confirmed: boolean) => void) | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -103,6 +106,19 @@ export function InputArea() {
   const setDeepResearch = useAppStore((s) => s.setDeepResearch);
   const corpusSync = useResearchCorpusSync(deepResearch);
   const isCurrentChatStreaming = streamState.isStreaming && streamState.conversationId === activeId;
+  const answerDeviceConfirmation = useCallback((confirmed: boolean) => {
+    const resolve = deviceConfirmationResolver.current;
+    deviceConfirmationResolver.current = null;
+    setPendingDeviceConfirmation(null);
+    resolve?.(confirmed);
+  }, []);
+  const requestDeviceConfirmation = useCallback(
+    (message: string) => new Promise<boolean>((resolve) => {
+      deviceConfirmationResolver.current = resolve;
+      setPendingDeviceConfirmation(message);
+    }),
+    [],
+  );
 
   const {
     state: speechState,
@@ -117,6 +133,7 @@ export function InputArea() {
   const prevModelRef = useRef(selectedModel);
   useEffect(() => {
     if (prevModelRef.current !== selectedModel && streamState.isStreaming) {
+      answerDeviceConfirmation(false);
       abortRef.current?.abort();
       if (timerRef.current) {
         clearInterval(timerRef.current);
@@ -126,7 +143,7 @@ export function InputArea() {
       abortRef.current = null;
     }
     prevModelRef.current = selectedModel;
-  }, [selectedModel, streamState.isStreaming, resetStream]);
+  }, [answerDeviceConfirmation, selectedModel, streamState.isStreaming, resetStream]);
 
   const micDisabled = !speechEnabled || !speechAvailable || streamState.isStreaming;
   const micReason: 'not-enabled' | 'no-backend' | 'streaming' | undefined =
@@ -164,13 +181,14 @@ export function InputArea() {
   }, [input]);
 
   const stopStreaming = useCallback(() => {
+    answerDeviceConfirmation(false);
     abortRef.current?.abort();
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
     resetStream();
-  }, [resetStream]);
+  }, [answerDeviceConfirmation, resetStream]);
 
   const sendMessage = useCallback(async () => {
     const content = input.trim();
@@ -197,7 +215,7 @@ export function InputArea() {
 
     // Build API messages before adding assistant placeholder
     const currentMessages = useAppStore.getState().messages;
-    const apiMessages = currentMessages.map((m) => ({
+    let apiMessages: ChatRequest['messages'] = currentMessages.map((m) => ({
       role: m.role,
       content: m.content,
     }));
@@ -377,10 +395,25 @@ export function InputArea() {
           }
         }
       } else {
-      for await (const sseEvent of streamChat(
-        { model: selectedModel, messages: apiMessages, stream: true, temperature, max_tokens: maxTokens },
-        controller.signal,
-      )) {
+      let toolRound = 0;
+      while (true) {
+        const streamedToolCalls = new Map<number, {
+          id: string;
+          name: string;
+          arguments: string;
+        }>();
+        let roundContent = '';
+        for await (const sseEvent of streamChat(
+          {
+            model: selectedModel,
+            messages: apiMessages,
+            stream: true,
+            temperature,
+            max_tokens: maxTokens,
+            ...(isAndroidClient() ? { tools: deviceAppTools } : {}),
+          },
+          controller.signal,
+        )) {
         const eventName = sseEvent.event;
 
         if (eventName === 'agent_turn_start') {
@@ -436,8 +469,23 @@ export function InputArea() {
             if (data.complexity) complexity = data.complexity;
             audioMeta = audioFromCompletionChunk(data) ?? audioMeta;
             routedEngine = engineFromCompletionChunk(data) ?? routedEngine;
+            if (Array.isArray(delta?.tool_calls)) {
+              for (const fragment of delta.tool_calls) {
+                const index = Number(fragment.index ?? 0);
+                const current = streamedToolCalls.get(index) ?? {
+                  id: '',
+                  name: '',
+                  arguments: '',
+                };
+                current.id += fragment.id ?? '';
+                current.name += fragment.function?.name ?? '';
+                current.arguments += fragment.function?.arguments ?? '';
+                streamedToolCalls.set(index, current);
+              }
+            }
             if (delta?.content) {
               if (!ttftMs) ttftMs = Date.now() - startTime;
+              roundContent += delta.content;
               accumulatedContent += delta.content;
               setStreamState({ content: accumulatedContent, phase: '' });
 
@@ -451,9 +499,70 @@ export function InputArea() {
                 lastFlush = now;
               }
             }
-            if (data.choices?.[0]?.finish_reason === 'stop') break;
+            const finishReason = data.choices?.[0]?.finish_reason;
+            if (finishReason === 'stop' || finishReason === 'tool_calls') break;
           } catch {}
         }
+      }
+        const calls = [...streamedToolCalls.values()]
+          .filter((call) => call.name)
+          .map((call) => ({ ...call, id: call.id || generateId() }));
+        if (calls.length === 0) break;
+        if (toolRound >= 5) {
+          accumulatedContent += '\n\nI stopped after five device-app actions in one turn.';
+          setStreamState({ content: accumulatedContent });
+          break;
+        }
+        toolRound += 1;
+        apiMessages.push({
+          role: 'assistant',
+          content: roundContent || null,
+          tool_calls: calls.map((call) => ({
+            id: call.id,
+            type: 'function',
+            function: { name: call.name, arguments: call.arguments },
+          })),
+        });
+
+        for (const call of calls) {
+          if (controller.signal.aborted) break;
+          const toolCall: ToolCallInfo = {
+            id: call.id,
+            tool: call.name,
+            arguments: serializeToolCallArguments(call.arguments),
+            status: 'running',
+          };
+          toolCalls.push(toolCall);
+          setStreamState({
+            phase: `Waiting for confirmation: ${call.name}`,
+            activeToolCalls: [...toolCalls],
+          });
+          updateLastAssistant(convId, accumulatedContent, [...toolCalls]);
+          const result = await executeDeviceAppTool(
+            call.name,
+            call.arguments,
+            requestDeviceConfirmation,
+          );
+          let toolFailed = false;
+          try {
+            toolFailed = JSON.parse(result).ok === false;
+          } catch {
+            toolFailed = true;
+          }
+          toolCall.status = toolFailed ? 'error' : 'success';
+          toolCall.result = result;
+          setStreamState({
+            phase: 'Generating...',
+            activeToolCalls: [...toolCalls],
+          });
+          updateLastAssistant(convId, accumulatedContent, [...toolCalls]);
+          apiMessages.push({
+            role: 'tool',
+            tool_call_id: call.id,
+            content: result,
+          });
+        }
+        if (controller.signal.aborted) break;
       }
       }
     } catch (err: any) {
@@ -544,6 +653,7 @@ export function InputArea() {
     deepResearch,
     temperature,
     maxTokens,
+    requestDeviceConfirmation,
   ]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -644,6 +754,45 @@ export function InputArea() {
           <kbd className="font-mono">Shift+Enter</kbd> for new line
         </span>
       </div>
+      {pendingDeviceConfirmation && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 px-4"
+          role="presentation"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="device-action-confirmation"
+            className="w-full max-w-sm rounded-xl p-4 shadow-xl"
+            style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
+          >
+            <h2 id="device-action-confirmation" className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+              Confirm device app access
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed break-words" style={{ color: 'var(--color-text-secondary)' }}>
+              {pendingDeviceConfirmation}
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => answerDeviceConfirmation(false)}
+                className="rounded-lg px-3 py-2 text-sm cursor-pointer"
+                style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => answerDeviceConfirmation(true)}
+                className="rounded-lg px-3 py-2 text-sm cursor-pointer"
+                style={{ background: 'var(--color-accent)', color: 'white' }}
+              >
+                Allow once
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
