@@ -71,8 +71,10 @@ async function nativeInvoke<T>(command: string, args?: Record<string, unknown>):
   return invoke<T>(`plugin:device-apps|${command}`, args);
 }
 
-export const listInstalledApps = () => nativeInvoke<DeviceApp[]>('list_apps');
-export const getSelectedApps = () => nativeInvoke<DeviceApp[]>('get_selected_apps');
+export const listInstalledApps = async () =>
+  (await nativeInvoke<{ apps: DeviceApp[] }>('list_apps')).apps;
+export const getSelectedApps = async () =>
+  (await nativeInvoke<{ apps: DeviceApp[] }>('get_selected_apps')).apps;
 export const setLaunchPackages = (packages: string[]) =>
   nativeInvoke<void>('set_launch_packages', { packages });
 export const setAccessiblePackages = (packages: string[]) =>

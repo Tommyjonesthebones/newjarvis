@@ -9,7 +9,7 @@ beforeEach(() => {
   invoke.mockReset();
   invoke.mockImplementation((command: string) => {
     if (command === 'plugin:device-apps|get_selected_apps') {
-      return Promise.resolve([{ packageName: 'com.example.mail', label: 'Mail' }]);
+      return Promise.resolve({ apps: [{ packageName: 'com.example.mail', label: 'Mail' }] });
     }
     return Promise.resolve(undefined);
   });
@@ -44,7 +44,7 @@ describe('Android device app confirmation', () => {
   it('confirms screen sharing before reading a selected app', async () => {
     invoke.mockImplementation((command: string) => {
       if (command === 'plugin:device-apps|get_selected_apps') {
-        return Promise.resolve([{ packageName: 'com.example.mail', label: 'Mail' }]);
+        return Promise.resolve({ apps: [{ packageName: 'com.example.mail', label: 'Mail' }] });
       }
       if (command === 'plugin:device-apps|read_app_screen') {
         return Promise.resolve({ visibleText: ['Inbox'] });

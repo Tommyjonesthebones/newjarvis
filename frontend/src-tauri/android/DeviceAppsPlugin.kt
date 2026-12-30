@@ -53,7 +53,7 @@ class DeviceAppsPlugin(private val activity: Activity) : Plugin(activity) {
                 },
             )
         }
-        invoke.resolve(result)
+        invoke.resolve(JSObject().put("apps", result))
     }
 
     @Command
@@ -71,7 +71,7 @@ class DeviceAppsPlugin(private val activity: Activity) : Plugin(activity) {
                 )
             }
         }
-        invoke.resolve(result)
+        invoke.resolve(JSObject().put("apps", result))
     }
 
     @Command
@@ -151,7 +151,9 @@ class DeviceAppsPlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         try {
-            invoke.resolve(OpenJarvisAccessibilityService.readScreen(packageName))
+            invoke.resolve(
+                JSObject.fromJSONObject(OpenJarvisAccessibilityService.readScreen(packageName)),
+            )
         } catch (error: Exception) {
             invoke.reject(error.message ?: "Could not read the selected app screen")
         }
